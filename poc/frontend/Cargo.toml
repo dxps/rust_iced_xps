@@ -1,0 +1,21 @@
+[package]
+name = "frontend"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+iced = { version = "0.14.0", default-features = false, features = [
+    "wgpu",
+    "webgl",
+    "web-colors",
+    "fira-sans",
+] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+console_error_panic_hook = "=0.1.7"

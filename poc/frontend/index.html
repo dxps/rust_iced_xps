@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rust Fullstack PoC — iced + Axum</title>
+    <link data-trunk rel="rust" data-bin="frontend" data-wasm-opt="z" />
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            background: #313133;
+        }
+
+        body {
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            outline: none;
+        }
+
+        canvas:focus,
+        canvas:focus-visible {
+            outline: none;
+        }
+
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: #c0caf5;
+            font: 14px system-ui, sans-serif;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="loading">Loading WASM…</div>
+    <script>
+        // Hide the loading overlay once iced appends its canvas.
+        const obs = new MutationObserver(() => {
+            if (document.querySelector("canvas")) {
+                const el = document.getElementById("loading");
+                if (el) el.remove();
+                obs.disconnect();
+            }
+        });
+        obs.observe(document.body, {childList: true});
+    </script>
+</body>
+
+</html>
