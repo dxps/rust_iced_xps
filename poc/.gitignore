@@ -2,3 +2,5 @@
 /.dev-logs
 /frontend/dist
 Cargo.lock.bak
+.env
+

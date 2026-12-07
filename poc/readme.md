@@ -3,12 +3,14 @@
 A fullstack-Rust proof of concept running entirely in a browser tab:
 
 - **Backend** (`backend/`): HTTP service built on [Axum](https://docs.rs/axum)
-  0.8, exposing a small REST API over an in-memory list of messages.
+  0.8, exposing a small REST API over an in-memory list of messages and
+  (optionally) serving the built UI assets.
 - **Frontend** (`frontend/`): [iced](https://iced.rs) 0.14 compiled to
   `wasm32-unknown-unknown` and served by [trunk](https://trunkrs.dev).
   Runs on a WebGL canvas; HTTP calls use `reqwest`'s browser-fetch backend.
-- **`dev.sh`**: one-shot launcher — builds the workspace, boots the backend,
-  waits for `/health`, then starts `trunk serve` for the UI. Ctrl-C stops both.
+- **`dev.sh`**: dev launcher — builds the workspace, boots the backend,
+  waits for `/health`, then starts `trunk serve` for the UI. Ctrl-C stops
+  both. All output goes to stdout, timestamped, with `[be]` / `[fe]` tags.
 
 ## Layout
 
@@ -16,15 +18,14 @@ A fullstack-Rust proof of concept running entirely in a browser tab:
 poc/
 ├── Cargo.toml          # cargo workspace
 ├── backend/            # Axum service, listens on 127.0.0.1:3001
+│   ├── .env.example    # copy to .env for local config
 │   └── src/main.rs
 ├── frontend/           # iced 0.14 wasm app
 │   ├── index.html      # trunk entry
 │   ├── Trunk.toml      # trunk serve config
-│   └── src/
-│       ├── main.rs
-│       └── api.rs      # reqwest HTTP client
+│   └── src/            # main.rs, app.rs, api.rs
 ├── dev.sh              # start backend + trunk serve
-└── .dev-logs/          # backend.log / frontend.log (created on first run)
+└── readme.md
 ```
 
 ## Prerequisites
@@ -33,10 +34,29 @@ Install once:
 
 ```bash
 rustup target add wasm32-unknown-unknown
+```
+
+```bash
 cargo install trunk
 ```
 
 Rust MSRV 1.88 (per iced 0.14).
+
+## Backend configuration
+
+The backend reads its two settings from CLI flags, environment variables
+or a `.env` file (CLI > env > `.env` > defaults). Copy the template:
+
+```bash
+cp backend/.env.example backend/.env
+```
+
+| CLI flag     | Env var        | Default           | Meaning                                        |
+|--------------|----------------|-------------------|------------------------------------------------|
+| `--addr`     | `BACKEND_ADDR` | `127.0.0.1:3001`  | Address and port to listen on.                 |
+| `--ui-dir`   | `UI_DIR`       | `frontend/dist`   | Path to built UI assets; served at `/` when it exists (with SPA fallback to `index.html`). Missing folder → API only, warning in logs. |
+
+`backend --help` prints the same list.
 
 ## Backend API
 
@@ -48,10 +68,13 @@ Rust MSRV 1.88 (per iced 0.14).
 | DELETE | `/messages/{id}`  | —                   | 204 / 404                |
 
 `Message = { id: UUID, content: String }`. CORS is wide open (any origin,
-any method, any header) so the wasm page served from `:8090` can call the
-backend on `:3001` directly. That's fine for a PoC — don't ship it.
+any method, any header) so a wasm page served from a different port (e.g.
+trunk's `:8090` during dev) can still hit the API. Fine for a PoC — don't
+ship it.
 
-## Run
+## Running
+
+### Dev (two servers, live reload)
 
 ```bash
 cd poc
@@ -61,9 +84,22 @@ cd poc
 
 Override ports with `BACKEND_ADDR=127.0.0.1:4000 FRONTEND_ADDR=127.0.0.1:5000 ./dev.sh`.
 If you change the backend address, also update `API_BASE` in
-[`frontend/src/main.rs`](frontend/src/main.rs).
+[`frontend/src/app.rs`](frontend/src/app.rs).
 
-Logs stream to `poc/.dev-logs/`.
+### One port (backend serves the UI)
+
+Build the UI, then run just the backend:
+
+```bash
+(cd frontend && trunk build --release)
+```
+
+```bash
+cargo run -p backend
+```
+
+Open `http://127.0.0.1:3001`. The backend serves `frontend/dist/` at `/`
+and the API under `/health` + `/messages`.
 
 ## Notes
 
@@ -72,7 +108,7 @@ Logs stream to `poc/.dev-logs/`.
   browser — no tokio runtime on the frontend.
 - `reqwest` with `default-features = false, features = ["json"]` compiles
   to wasm and uses the browser's `fetch`.
-- The wasm bundle is large in dev (~40 MB uncompressed); flip
-  `release = true` in `frontend/Trunk.toml` and rebuild for a slimmer,
-  wasm-opt'd bundle.
+- Release wasm: ~3.9 MB on disk, ~1.6 MB gzipped — see
+  [`Cargo.toml`](Cargo.toml) release profile. Build it with
+  `trunk build --release` from `frontend/`.
 - The backend stores state only in memory; restarting it resets everything.
