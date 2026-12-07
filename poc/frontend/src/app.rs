@@ -1,6 +1,7 @@
 use iced::{
+    theme,
     widget::{button, column, container, row, scrollable, space, text, text_input},
-    Background, Border, Color, Element, Length, Task, Theme, theme,
+    Background, Border, Color, Element, Length, Task, Theme,
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,14 +154,14 @@ impl App {
             Status::Idle => text(format!("{} message(s)", self.messages.len()))
                 .size(14)
                 .into(),
-            Status::Loading => text("Loading…").size(14).into(),
+            Status::Loading => text("Loading ...").size(14).into(),
             Status::Error(e) => text(format!("Error: {e}"))
                 .size(14)
                 .color(iced::Color::from_rgb(1.0, 0.4, 0.4))
                 .into(),
         };
 
-        let endpoint = text(format!("Backend: {API_BASE}")).size(12);
+        let endpoint = text(format!("Back-end: {API_BASE}")).size(12);
 
         container(
             column![header, input_row, list, status_line, endpoint]
@@ -179,9 +180,7 @@ fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
         background: Background::Color(Color::from_rgb8(0x3a, 0x3a, 0x3c)),
         border: Border {
             color: match status {
-                text_input::Status::Focused { .. } => {
-                    theme.extended_palette().primary.strong.color
-                }
+                text_input::Status::Focused { .. } => theme.extended_palette().primary.strong.color,
                 _ => Color::from_rgb8(0x4a, 0x4a, 0x4c),
             },
             ..base.border
