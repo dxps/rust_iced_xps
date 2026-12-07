@@ -1,9 +1,8 @@
 use iced::{
-    Background, Border, Color, Element, Length, Point, Subscription, Task, Theme, Vector,
-    mouse,
-    theme,
+    Background, Border, Color, Element, Length, Point, Shadow, Size, Subscription, Task, Theme,
+    Vector, mouse, theme,
     widget::{
-        button, column, container, mouse_area, row, scrollable, space, stack, text, text_input,
+        Stack, button, column, container, mouse_area, row, scrollable, space, text, text_input,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -12,7 +11,14 @@ use crate::api;
 
 pub const API_BASE: &str = "http://127.0.0.1:3001";
 const WINDOW_WIDTH: f32 = 420.0;
-const WINDOW_SPAWN: Point = Point::new(140.0, 120.0);
+/// Visual-only; used when picking the initial position so the window
+/// opens roughly centered on the page (iced can't measure the card
+/// before layout).
+const WINDOW_HEIGHT_ESTIMATE: f32 = 170.0;
+const CASCADE_STEP: f32 = 28.0;
+const OVERLAP_TOLERANCE: f32 = 10.0;
+/// Fallback viewport until the first Resized/Opened event arrives.
+const DEFAULT_VIEWPORT: Size = Size::new(1200.0, 800.0);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
@@ -20,22 +26,38 @@ pub struct Message {
     pub content: String,
 }
 
-#[derive(Default)]
 pub struct App {
     messages: Vec<Message>,
     input: String,
-    editing: Option<EditWindow>,
+    editing: Vec<EditWindow>,
+    next_window_id: u64,
     cursor: Point,
+    viewport: Size,
     status: Status,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            messages: Vec::new(),
+            input: String::new(),
+            editing: Vec::new(),
+            next_window_id: 0,
+            cursor: Point::ORIGIN,
+            viewport: DEFAULT_VIEWPORT,
+            status: Status::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 struct EditWindow {
-    id: String,
+    window_id: u64,
+    message_id: String,
     content: String,
     pos: Point,
-    /// Some(offset) while the title bar is being dragged: offset = cursor − pos
-    /// at drag start, so we can keep that offset constant while the cursor moves.
+    /// Some(offset) while this window is being dragged: offset = cursor − pos
+    /// at drag start, so the window keeps a constant offset from the cursor.
     drag_offset: Option<Vector>,
 }
 
@@ -53,17 +75,18 @@ pub enum Msg {
     Refresh,
     Submit,
     StartEdit(String),
-    EditInputChanged(String),
-    SaveEdit,
-    CancelEdit,
+    EditInputChanged(u64, String),
+    SaveEdit(u64),
+    CancelEdit(u64),
     Delete(String),
     Loaded(Result<Vec<Message>, String>),
     Added(Result<Message, String>),
-    Updated(Result<Message, String>),
+    Updated(u64, Result<Message, String>),
     Deleted(Result<String, String>),
     CursorMoved(Point),
-    StartDrag,
+    StartDrag(u64),
     EndDrag,
+    ViewportResized(Size),
 }
 
 impl App {
@@ -85,6 +108,12 @@ impl App {
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 Some(Msg::EndDrag)
+            }
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Msg::ViewportResized(size))
+            }
+            iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+                Some(Msg::ViewportResized(size))
             }
             _ => None,
         })
@@ -118,37 +147,47 @@ impl App {
                 Task::perform(api::create(content), Msg::Added)
             }
             Msg::StartEdit(id) => {
+                // If a window for this message is already open, do nothing.
+                if self.editing.iter().any(|ew| ew.message_id == id) {
+                    return Task::none();
+                }
                 if let Some(m) = self.messages.iter().find(|m| m.id == id) {
-                    self.editing = Some(EditWindow {
-                        id: m.id.clone(),
+                    let pos = self.next_window_pos();
+                    let window_id = self.next_window_id;
+                    self.next_window_id += 1;
+                    self.editing.push(EditWindow {
+                        window_id,
+                        message_id: m.id.clone(),
                         content: m.content.clone(),
-                        pos: WINDOW_SPAWN,
+                        pos,
                         drag_offset: None,
                     });
                 }
                 Task::none()
             }
-            Msg::EditInputChanged(value) => {
-                if let Some(ew) = &mut self.editing {
+            Msg::EditInputChanged(wid, value) => {
+                if let Some(ew) = self.editing.iter_mut().find(|ew| ew.window_id == wid) {
                     ew.content = value;
                 }
                 Task::none()
             }
-            Msg::CancelEdit => {
-                self.editing = None;
+            Msg::CancelEdit(wid) => {
+                self.editing.retain(|ew| ew.window_id != wid);
                 Task::none()
             }
-            Msg::SaveEdit => {
-                let Some(ew) = self.editing.as_ref() else {
+            Msg::SaveEdit(wid) => {
+                let Some(ew) = self.editing.iter().find(|ew| ew.window_id == wid) else {
                     return Task::none();
                 };
                 let content = ew.content.trim().to_string();
                 if content.is_empty() {
                     return Task::none();
                 }
-                let id = ew.id.clone();
+                let message_id = ew.message_id.clone();
                 self.status = Status::Loading;
-                Task::perform(api::update(id, content), Msg::Updated)
+                Task::perform(api::update(message_id, content), move |r| {
+                    Msg::Updated(wid, r)
+                })
             }
             Msg::Delete(id) => {
                 self.status = Status::Loading;
@@ -164,11 +203,11 @@ impl App {
                 self.status = Status::Idle;
                 Task::none()
             }
-            Msg::Updated(Ok(item)) => {
+            Msg::Updated(wid, Ok(item)) => {
                 if let Some(m) = self.messages.iter_mut().find(|m| m.id == item.id) {
                     *m = item;
                 }
-                self.editing = None;
+                self.editing.retain(|ew| ew.window_id != wid);
                 self.status = Status::Idle;
                 Task::none()
             }
@@ -179,22 +218,22 @@ impl App {
             }
             Msg::Loaded(Err(e))
             | Msg::Added(Err(e))
-            | Msg::Updated(Err(e))
+            | Msg::Updated(_, Err(e))
             | Msg::Deleted(Err(e)) => {
                 self.status = Status::Error(e);
                 Task::none()
             }
             Msg::CursorMoved(p) => {
                 self.cursor = p;
-                if let Some(ew) = &mut self.editing {
+                for ew in self.editing.iter_mut() {
                     if let Some(offset) = ew.drag_offset {
                         ew.pos = Point::new(p.x - offset.x, p.y - offset.y);
                     }
                 }
                 Task::none()
             }
-            Msg::StartDrag => {
-                if let Some(ew) = &mut self.editing {
+            Msg::StartDrag(wid) => {
+                if let Some(ew) = self.editing.iter_mut().find(|ew| ew.window_id == wid) {
                     ew.drag_offset = Some(Vector::new(
                         self.cursor.x - ew.pos.x,
                         self.cursor.y - ew.pos.y,
@@ -203,21 +242,48 @@ impl App {
                 Task::none()
             }
             Msg::EndDrag => {
-                if let Some(ew) = &mut self.editing {
+                for ew in self.editing.iter_mut() {
                     ew.drag_offset = None;
                 }
+                Task::none()
+            }
+            Msg::ViewportResized(size) => {
+                self.viewport = size;
                 Task::none()
             }
         }
     }
 
+    /// Returns the position for a new window: centered on the viewport, or
+    /// shifted by `CASCADE_STEP` down+right for every window already open
+    /// at (or very close to) that spot.
+    fn next_window_pos(&self) -> Point {
+        let center = Point::new(
+            ((self.viewport.width - WINDOW_WIDTH) / 2.0).max(0.0),
+            ((self.viewport.height - WINDOW_HEIGHT_ESTIMATE) / 2.0).max(0.0),
+        );
+        let mut pos = center;
+        while self.editing.iter().any(|ew| {
+            (ew.pos.x - pos.x).abs() < OVERLAP_TOLERANCE
+                && (ew.pos.y - pos.y).abs() < OVERLAP_TOLERANCE
+        }) {
+            pos.x += CASCADE_STEP;
+            pos.y += CASCADE_STEP;
+        }
+        pos
+    }
+
     pub fn view(&self) -> Element<'_, Msg> {
         let main = self.view_main();
-
-        match &self.editing {
-            None => main,
-            Some(ew) => stack![main, self.view_edit_window(ew)].into(),
+        if self.editing.is_empty() {
+            return main;
         }
+        let mut layers: Vec<Element<'_, Msg>> = Vec::with_capacity(1 + self.editing.len());
+        layers.push(main);
+        for ew in &self.editing {
+            layers.push(self.view_edit_window(ew));
+        }
+        Stack::with_children(layers).into()
     }
 
     fn view_main(&self) -> Element<'_, Msg> {
@@ -291,18 +357,19 @@ impl App {
     }
 
     fn view_edit_window<'a>(&'a self, ew: &'a EditWindow) -> Element<'a, Msg> {
+        let wid = ew.window_id;
         let body = column![
             text("Edit message").size(16),
             text_input("Message content…", &ew.content)
-                .on_input(Msg::EditInputChanged)
-                .on_submit(Msg::SaveEdit)
+                .on_input(move |s| Msg::EditInputChanged(wid, s))
+                .on_submit(Msg::SaveEdit(wid))
                 .padding(8)
                 .style(input_style),
             row![
                 space::horizontal(),
-                button("Cancel").on_press(Msg::CancelEdit),
+                button("Cancel").on_press(Msg::CancelEdit(wid)),
                 button("Save")
-                    .on_press(Msg::SaveEdit)
+                    .on_press(Msg::SaveEdit(wid))
                     .style(button::primary),
             ]
             .spacing(8),
@@ -316,7 +383,7 @@ impl App {
         // text_input) capture clicks first, so dragging only starts when
         // the press hits empty space in the window.
         let draggable = mouse_area(window)
-            .on_press(Msg::StartDrag)
+            .on_press(Msg::StartDrag(wid))
             .on_release(Msg::EndDrag)
             .interaction(mouse::Interaction::Grab);
 
@@ -352,6 +419,13 @@ fn window_style(_theme: &Theme) -> container::Style {
             color: Color::from_rgb8(0x55, 0x55, 0x58),
             width: 1.0,
             radius: 6.0.into(),
+        },
+        // Equal-edge shadow: zero offset + blur radius radiates the shadow
+        // evenly around the window.
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
+            offset: Vector::ZERO,
+            blur_radius: 22.0,
         },
         ..container::Style::default()
     }
