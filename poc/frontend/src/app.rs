@@ -19,7 +19,14 @@ pub struct Message {
 pub struct App {
     messages: Vec<Message>,
     input: String,
+    editing: Option<Draft>,
     status: Status,
+}
+
+#[derive(Debug, Clone)]
+struct Draft {
+    id: String,
+    content: String,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -35,9 +42,14 @@ pub enum Msg {
     InputChanged(String),
     Refresh,
     Submit,
+    StartEdit(String),
+    EditInputChanged(String),
+    SaveEdit,
+    CancelEdit,
     Delete(String),
     Loaded(Result<Vec<Message>, String>),
     Added(Result<Message, String>),
+    Updated(Result<Message, String>),
     Deleted(Result<String, String>),
 }
 
@@ -80,6 +92,37 @@ impl App {
                 self.status = Status::Loading;
                 Task::perform(api::create(content), Msg::Added)
             }
+            Msg::StartEdit(id) => {
+                if let Some(m) = self.messages.iter().find(|m| m.id == id) {
+                    self.editing = Some(Draft {
+                        id: m.id.clone(),
+                        content: m.content.clone(),
+                    });
+                }
+                Task::none()
+            }
+            Msg::EditInputChanged(value) => {
+                if let Some(draft) = &mut self.editing {
+                    draft.content = value;
+                }
+                Task::none()
+            }
+            Msg::CancelEdit => {
+                self.editing = None;
+                Task::none()
+            }
+            Msg::SaveEdit => {
+                let Some(draft) = self.editing.as_ref() else {
+                    return Task::none();
+                };
+                let content = draft.content.trim().to_string();
+                if content.is_empty() {
+                    return Task::none();
+                }
+                let id = draft.id.clone();
+                self.status = Status::Loading;
+                Task::perform(api::update(id, content), Msg::Updated)
+            }
             Msg::Delete(id) => {
                 self.status = Status::Loading;
                 Task::perform(api::delete(id), Msg::Deleted)
@@ -94,12 +137,23 @@ impl App {
                 self.status = Status::Idle;
                 Task::none()
             }
+            Msg::Updated(Ok(item)) => {
+                if let Some(m) = self.messages.iter_mut().find(|m| m.id == item.id) {
+                    *m = item;
+                }
+                self.editing = None;
+                self.status = Status::Idle;
+                Task::none()
+            }
             Msg::Deleted(Ok(id)) => {
                 self.messages.retain(|m| m.id != id);
                 self.status = Status::Idle;
                 Task::none()
             }
-            Msg::Loaded(Err(e)) | Msg::Added(Err(e)) | Msg::Deleted(Err(e)) => {
+            Msg::Loaded(Err(e))
+            | Msg::Added(Err(e))
+            | Msg::Updated(Err(e))
+            | Msg::Deleted(Err(e)) => {
                 self.status = Status::Error(e);
                 Task::none()
             }
@@ -132,18 +186,7 @@ impl App {
             let items = self
                 .messages
                 .iter()
-                .map(|m| {
-                    row![
-                        text(&m.content).width(Length::Fill),
-                        button("Delete")
-                            .on_press(Msg::Delete(m.id.clone()))
-                            .style(button::danger),
-                    ]
-                    .align_y(iced::Alignment::Center)
-                    .spacing(10)
-                    .padding(6)
-                    .into()
-                })
+                .map(|m| self.view_row(m))
                 .collect::<Vec<_>>();
             scrollable(column(items).spacing(4))
                 .height(Length::Fill)
@@ -171,6 +214,40 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+    }
+
+    fn view_row<'a>(&'a self, m: &'a Message) -> Element<'a, Msg> {
+        let is_editing = self.editing.as_ref().is_some_and(|d| d.id == m.id);
+        if is_editing {
+            let draft = self.editing.as_ref().expect("editing checked above");
+            row![
+                text_input("Message content…", &draft.content)
+                    .on_input(Msg::EditInputChanged)
+                    .on_submit(Msg::SaveEdit)
+                    .padding(8)
+                    .style(input_style),
+                button("Save")
+                    .on_press(Msg::SaveEdit)
+                    .style(button::primary),
+                button("Cancel").on_press(Msg::CancelEdit),
+            ]
+            .align_y(iced::Alignment::Center)
+            .spacing(10)
+            .padding(6)
+            .into()
+        } else {
+            row![
+                text(&m.content).width(Length::Fill),
+                button("Edit").on_press(Msg::StartEdit(m.id.clone())),
+                button("Delete")
+                    .on_press(Msg::Delete(m.id.clone()))
+                    .style(button::danger),
+            ]
+            .align_y(iced::Alignment::Center)
+            .spacing(10)
+            .padding(6)
+            .into()
+        }
     }
 }
 

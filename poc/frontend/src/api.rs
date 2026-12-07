@@ -33,6 +33,19 @@ pub async fn create(content: String) -> Result<Message, String> {
     res.json::<Message>().await.map_err(|e| e.to_string())
 }
 
+pub async fn update(id: String, content: String) -> Result<Message, String> {
+    let res = client()
+        .patch(format!("{API_BASE}/messages/{id}"))
+        .json(&json!({ "content": content }))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Err(format!("PATCH /messages/{id} -> {}", res.status()));
+    }
+    res.json::<Message>().await.map_err(|e| e.to_string())
+}
+
 pub async fn delete(id: String) -> Result<String, String> {
     let res = client()
         .delete(format!("{API_BASE}/messages/{id}"))

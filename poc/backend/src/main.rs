@@ -5,7 +5,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{get, patch},
 };
 use clap::Parser;
 use serde::{Deserialize, Serialize};
@@ -73,7 +73,10 @@ async fn main() -> anyhow::Result<()> {
     let api = Router::new()
         .route("/health", get(health))
         .route("/messages", get(list_messages).post(create_message))
-        .route("/messages/{id}", delete(delete_message))
+        .route(
+            "/messages/{id}",
+            patch(update_message).delete(delete_message),
+        )
         .with_state(pool);
 
     let mut app = Router::new().merge(api);
@@ -171,6 +174,26 @@ async fn create_message(
     .fetch_one(&pool)
     .await?;
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn update_message(
+    State(pool): State<SqlitePool>,
+    Path(id): Path<String>,
+    Json(payload): Json<NewMessage>,
+) -> Result<Json<Message>, AppError> {
+    let content = payload.content.trim().to_string();
+    if content.is_empty() {
+        return Err(AppError::Status(StatusCode::BAD_REQUEST));
+    }
+    let row = sqlx::query_as::<_, Message>(
+        "UPDATE messages SET content = ? WHERE id = ? \
+         RETURNING id, content, created_at",
+    )
+    .bind(&content)
+    .bind(&id)
+    .fetch_optional(&pool)
+    .await?;
+    row.map(Json).ok_or(AppError::Status(StatusCode::NOT_FOUND))
 }
 
 async fn delete_message(

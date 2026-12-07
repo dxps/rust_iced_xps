@@ -76,7 +76,8 @@ cp backend/.env.example backend/.env
 |--------|-------------------|---------------------|--------------------------|
 | GET    | `/health`         | —                   | `ok`                     |
 | GET    | `/messages`       | —                   | `[Message, …]`           |
-| POST   | `/messages`       | `{"content":"…"}`   | `Message` (201)          |
+| POST   | `/messages`       | `{"content":"…"}`   | `Message` (201) / 400    |
+| PATCH  | `/messages/{id}`  | `{"content":"…"}`   | `Message` / 400 / 404    |
 | DELETE | `/messages/{id}`  | —                   | 204 / 404                |
 
 `Message = { id: UUID string, content: String, created_at: unix seconds }`.
@@ -92,7 +93,7 @@ gitignored; delete it to start fresh.
 
 ## Running
 
-### Dev (two servers, live reload)
+### Dev (frontend hot-reload via trunk)
 
 ```bash
 cd poc
