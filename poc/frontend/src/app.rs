@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::api;
 
 pub const API_BASE: &str = "http://127.0.0.1:3001";
+/// Shared corner radius for every widget with a border: buttons, text
+/// inputs, and the floating edit windows.
+pub const CORNER_RADIUS: f32 = 6.0;
 const WINDOW_WIDTH: f32 = 420.0;
 /// Visual-only; used when picking the initial position so the window
 /// opens roughly centered on the page (iced can't measure the card
@@ -290,7 +293,9 @@ impl App {
         let header = row![
             text("Messages").size(28),
             space::horizontal(),
-            button("Refresh").on_press(Msg::Refresh),
+            button("Refresh")
+                .on_press(Msg::Refresh)
+                .style(button_primary),
         ]
         .align_y(iced::Alignment::Center)
         .spacing(10);
@@ -301,7 +306,7 @@ impl App {
                 .on_submit(Msg::Submit)
                 .padding(8)
                 .style(input_style),
-            button("Add").on_press(Msg::Submit),
+            button("Add").on_press(Msg::Submit).style(button_primary),
         ]
         .align_y(iced::Alignment::Center)
         .spacing(10);
@@ -345,10 +350,12 @@ impl App {
     fn view_row<'a>(&'a self, m: &'a Message) -> Element<'a, Msg> {
         row![
             text(&m.content).width(Length::Fill),
-            button("Edit").on_press(Msg::StartEdit(m.id.clone())),
+            button("Edit")
+                .on_press(Msg::StartEdit(m.id.clone()))
+                .style(button_primary),
             button("Delete")
                 .on_press(Msg::Delete(m.id.clone()))
-                .style(button::danger),
+                .style(button_danger),
         ]
         .align_y(iced::Alignment::Center)
         .spacing(10)
@@ -367,10 +374,12 @@ impl App {
                 .style(input_style),
             row![
                 space::horizontal(),
-                button("Cancel").on_press(Msg::CancelEdit(wid)),
+                button("Cancel")
+                    .on_press(Msg::CancelEdit(wid))
+                    .style(button_primary),
                 button("Save")
                     .on_press(Msg::SaveEdit(wid))
-                    .style(button::primary),
+                    .style(button_primary),
             ]
             .spacing(8),
         ]
@@ -406,9 +415,28 @@ fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
                 text_input::Status::Focused { .. } => theme.extended_palette().primary.strong.color,
                 _ => Color::from_rgb8(0x4a, 0x4a, 0x4c),
             },
+            radius: CORNER_RADIUS.into(),
             ..base.border
         },
         ..base
+    }
+}
+
+fn button_primary(theme: &Theme, status: button::Status) -> button::Style {
+    with_button_radius(button::primary(theme, status))
+}
+
+fn button_danger(theme: &Theme, status: button::Status) -> button::Style {
+    with_button_radius(button::danger(theme, status))
+}
+
+fn with_button_radius(style: button::Style) -> button::Style {
+    button::Style {
+        border: Border {
+            radius: CORNER_RADIUS.into(),
+            ..style.border
+        },
+        ..style
     }
 }
 
@@ -418,7 +446,7 @@ fn window_style(_theme: &Theme) -> container::Style {
         border: Border {
             color: Color::from_rgb8(0x55, 0x55, 0x58),
             width: 1.0,
-            radius: 6.0.into(),
+            radius: CORNER_RADIUS.into(),
         },
         // Equal-edge shadow: zero offset + blur radius radiates the shadow
         // evenly around the window.
