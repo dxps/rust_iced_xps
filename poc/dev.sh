@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+#
 # Starts the Axum backend and the iced wasm frontend (via trunk serve).
 # All output is merged on stdout, each line prefixed with HH:MM:SS. The
 # script's own lines carry only the time; subprocess lines are tagged:
@@ -64,7 +65,7 @@ trap 'cleanup; exit 130' INT
 trap 'cleanup; exit 143' TERM
 trap cleanup EXIT
 
-say "building backend…"
+say "building backend …"
 # Process substitution keeps the build in the foreground while routing its
 # output through prefix().
 cargo build -q -p backend > >(prefix "$C_BE" "[be]") 2>&1
