@@ -53,6 +53,17 @@
             }
         });
         obs.observe(document.body, {childList: true});
+
+        // iced's canvas listener preventDefaults every key it gets, which
+        // swallows browser shortcuts like Cmd/Ctrl+R and F5. Stop the
+        // event in the capture phase so it never reaches iced; we do
+        // NOT preventDefault, so the browser still handles it.
+        window.addEventListener("keydown", (e) => {
+            const isReload =
+                e.key === "F5" ||
+                ((e.key === "r" || e.key === "R") && (e.metaKey || e.ctrlKey));
+            if (isReload) e.stopImmediatePropagation();
+        }, true);
     </script>
 </body>
 
