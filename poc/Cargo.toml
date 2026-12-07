@@ -11,3 +11,24 @@ publish = false
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }
+
+# Dev profile: keep builds fast but drop the DWARF debug info that
+# otherwise bloats the wasm bundle to ~40 MB.
+[profile.dev]
+debug = false
+strip = "debuginfo"
+opt-level = 1
+
+# Release profile tuned for small wasm bundles.
+# - opt-level = "z": optimize for size (vs. "s" which is size-first but
+#   keeps some speed hints)
+# - lto = "fat": whole-program dead-code and inlining
+# - codegen-units = 1: lets LTO actually see everything
+# - strip = true: drop debug symbols and names
+# - panic = "abort": no unwinding tables / landing pads
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"
