@@ -70,16 +70,7 @@ async fn main() -> anyhow::Result<()> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     seed_if_empty(&pool).await?;
 
-    let api = Router::new()
-        .route("/health", get(health))
-        .route("/messages", get(list_messages).post(create_message))
-        .route(
-            "/messages/{id}",
-            patch(update_message).delete(delete_message),
-        )
-        .with_state(pool);
-
-    let mut app = Router::new().merge(api);
+    let mut app = Router::new().merge(api_router(pool));
 
     if cfg.ui_dir.is_dir() {
         let index = cfg.ui_dir.join("index.html");
@@ -107,6 +98,17 @@ async fn main() -> anyhow::Result<()> {
     info!("backend listening on http://{}", cfg.addr);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn api_router(pool: SqlitePool) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/messages", get(list_messages).post(create_message))
+        .route(
+            "/messages/{id}",
+            patch(update_message).delete(delete_message),
+        )
+        .with_state(pool)
 }
 
 async fn open_pool(url: &str) -> anyhow::Result<SqlitePool> {
@@ -231,5 +233,165 @@ impl IntoResponse for AppError {
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        Router,
+        body::Body,
+        http::{Method, Request, StatusCode, header},
+    };
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+
+    // One connection + ?cache=shared so all pool handles see the same
+    // in-memory DB. Each test gets its own fresh DB.
+    async fn test_router() -> Router {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite://:memory:")
+            .await
+            .expect("in-memory pool");
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .expect("migrations");
+        api_router(pool)
+    }
+
+    async fn send(router: Router, req: Request<Body>) -> (StatusCode, Value) {
+        let res = router.oneshot(req).await.expect("router oneshot");
+        let status = res.status();
+        let bytes = res
+            .into_body()
+            .collect()
+            .await
+            .expect("collect body")
+            .to_bytes();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+                Value::String(String::from_utf8_lossy(&bytes).into_owned())
+            })
+        };
+        (status, json)
+    }
+
+    fn req_json(method: Method, path: &str, body: Value) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn req(method: Method, path: &str) -> Request<Body> {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn health_ok() {
+        let (status, body) = send(test_router().await, req(Method::GET, "/health")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, Value::String("ok".into()));
+    }
+
+    #[tokio::test]
+    async fn list_starts_empty() {
+        let (status, body) = send(test_router().await, req(Method::GET, "/messages")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!([]));
+    }
+
+    #[tokio::test]
+    async fn create_then_list_returns_the_row() {
+        let app = test_router().await;
+
+        let (status, created) = send(
+            app.clone(),
+            req_json(Method::POST, "/messages", json!({ "content": "hello" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(created["content"], "hello");
+        assert!(created["id"].is_string());
+        assert!(created["created_at"].is_number());
+
+        let (_, listed) = send(app, req(Method::GET, "/messages")).await;
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["content"], "hello");
+    }
+
+    #[tokio::test]
+    async fn create_rejects_empty_content() {
+        let (status, _) = send(
+            test_router().await,
+            req_json(Method::POST, "/messages", json!({ "content": "   " })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn update_happy_and_edges() {
+        let app = test_router().await;
+
+        let (_, created) = send(
+            app.clone(),
+            req_json(Method::POST, "/messages", json!({ "content": "v1" })),
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+
+        let (status, updated) = send(
+            app.clone(),
+            req_json(Method::PATCH, &format!("/messages/{id}"), json!({ "content": "v2" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["content"], "v2");
+        assert_eq!(updated["id"], id);
+
+        let (status, _) = send(
+            app.clone(),
+            req_json(Method::PATCH, &format!("/messages/{id}"), json!({ "content": "" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, _) = send(
+            app,
+            req_json(Method::PATCH, "/messages/nope", json!({ "content": "x" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn delete_happy_and_missing() {
+        let app = test_router().await;
+
+        let (_, created) = send(
+            app.clone(),
+            req_json(Method::POST, "/messages", json!({ "content": "bye" })),
+        )
+        .await;
+        let id = created["id"].as_str().unwrap().to_owned();
+
+        let (status, _) = send(app.clone(), req(Method::DELETE, &format!("/messages/{id}"))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let (status, _) = send(app.clone(), req(Method::DELETE, &format!("/messages/{id}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 }
