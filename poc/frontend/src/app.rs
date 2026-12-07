@@ -105,21 +105,19 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Msg> {
-        iced::event::listen_with(|event, _status, _window| match event {
-            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                Some(Msg::CursorMoved(position))
-            }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                Some(Msg::EndDrag)
-            }
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(Msg::ViewportResized(size))
-            }
-            iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
-                Some(Msg::ViewportResized(size))
-            }
-            _ => None,
-        })
+        // Only publish CursorMoved while at least one edit window is open:
+        // that's the only state in which we actually use the cursor
+        // (dragging, or recording its position for a future StartDrag).
+        // Skipping the publish otherwise avoids an update + view cycle on
+        // every pointer move and keeps the browser's long-frame warnings
+        // from firing while the user is just scrolling or clicking around
+        // the list. `listen_with` takes a `fn` pointer (no closures), so
+        // we pick between two filters instead of capturing state.
+        if self.editing.is_empty() {
+            iced::event::listen_with(filter_without_cursor)
+        } else {
+            iced::event::listen_with(filter_with_cursor)
+        }
     }
 
     pub fn boot() -> (Self, Task<Msg>) {
@@ -403,6 +401,44 @@ impl App {
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
+    }
+}
+
+fn filter_with_cursor(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Msg> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            Some(Msg::CursorMoved(position))
+        }
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Some(Msg::EndDrag)
+        }
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Msg::ViewportResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+            Some(Msg::ViewportResized(size))
+        }
+        _ => None,
+    }
+}
+
+fn filter_without_cursor(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Msg> {
+    match event {
+        iced::Event::Window(iced::window::Event::Resized(size)) => {
+            Some(Msg::ViewportResized(size))
+        }
+        iced::Event::Window(iced::window::Event::Opened { size, .. }) => {
+            Some(Msg::ViewportResized(size))
+        }
+        _ => None,
     }
 }
 

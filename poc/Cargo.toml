@@ -24,11 +24,14 @@ opt-level = 1
 #   keeps some speed hints)
 # - lto = "fat": whole-program dead-code and inlining
 # - codegen-units = 1: lets LTO actually see everything
-# - strip = true: drop debug symbols and names
 # - panic = "abort": no unwinding tables / landing pads
+#
+# Note: no `strip = true` here. Cargo strips before wasm-bindgen reads
+# the `target_features` custom section, which wasm-bindgen needs to tell
+# wasm-opt which Wasm features to enable. Trunk's wasm-opt pass strips
+# the final bundle anyway.
 [profile.release]
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-strip = true
 panic = "abort"
