@@ -11,6 +11,7 @@ fn main() -> iced::Result {
         .title("Rust Fullstack PoC — iced + Axum")
         .theme(App::theme)
         .style(App::style)
+        .subscription(App::subscription)
         .centered()
         .run()
 }

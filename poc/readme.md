@@ -96,7 +96,6 @@ gitignored; delete it to start fresh.
 ### Dev (frontend hot-reload via trunk)
 
 ```bash
-cd poc
 ./dev.sh
 # then open http://127.0.0.1:8090
 ```

@@ -1,13 +1,18 @@
 use iced::{
+    Background, Border, Color, Element, Length, Point, Subscription, Task, Theme, Vector,
+    mouse,
     theme,
-    widget::{button, column, container, row, scrollable, space, text, text_input},
-    Background, Border, Color, Element, Length, Task, Theme,
+    widget::{
+        button, column, container, mouse_area, row, scrollable, space, stack, text, text_input,
+    },
 };
 use serde::{Deserialize, Serialize};
 
 use crate::api;
 
 pub const API_BASE: &str = "http://127.0.0.1:3001";
+const WINDOW_WIDTH: f32 = 420.0;
+const WINDOW_SPAWN: Point = Point::new(140.0, 120.0);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Message {
@@ -19,14 +24,19 @@ pub struct Message {
 pub struct App {
     messages: Vec<Message>,
     input: String,
-    editing: Option<Draft>,
+    editing: Option<EditWindow>,
+    cursor: Point,
     status: Status,
 }
 
 #[derive(Debug, Clone)]
-struct Draft {
+struct EditWindow {
     id: String,
     content: String,
+    pos: Point,
+    /// Some(offset) while the title bar is being dragged: offset = cursor − pos
+    /// at drag start, so we can keep that offset constant while the cursor moves.
+    drag_offset: Option<Vector>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -51,6 +61,9 @@ pub enum Msg {
     Added(Result<Message, String>),
     Updated(Result<Message, String>),
     Deleted(Result<String, String>),
+    CursorMoved(Point),
+    StartDrag,
+    EndDrag,
 }
 
 impl App {
@@ -63,6 +76,18 @@ impl App {
             background_color: Color::from_rgb8(0x31, 0x31, 0x33),
             text_color: theme.extended_palette().background.base.text,
         }
+    }
+
+    pub fn subscription(&self) -> Subscription<Msg> {
+        iced::event::listen_with(|event, _status, _window| match event {
+            iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                Some(Msg::CursorMoved(position))
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                Some(Msg::EndDrag)
+            }
+            _ => None,
+        })
     }
 
     pub fn boot() -> (Self, Task<Msg>) {
@@ -94,16 +119,18 @@ impl App {
             }
             Msg::StartEdit(id) => {
                 if let Some(m) = self.messages.iter().find(|m| m.id == id) {
-                    self.editing = Some(Draft {
+                    self.editing = Some(EditWindow {
                         id: m.id.clone(),
                         content: m.content.clone(),
+                        pos: WINDOW_SPAWN,
+                        drag_offset: None,
                     });
                 }
                 Task::none()
             }
             Msg::EditInputChanged(value) => {
-                if let Some(draft) = &mut self.editing {
-                    draft.content = value;
+                if let Some(ew) = &mut self.editing {
+                    ew.content = value;
                 }
                 Task::none()
             }
@@ -112,14 +139,14 @@ impl App {
                 Task::none()
             }
             Msg::SaveEdit => {
-                let Some(draft) = self.editing.as_ref() else {
+                let Some(ew) = self.editing.as_ref() else {
                     return Task::none();
                 };
-                let content = draft.content.trim().to_string();
+                let content = ew.content.trim().to_string();
                 if content.is_empty() {
                     return Task::none();
                 }
-                let id = draft.id.clone();
+                let id = ew.id.clone();
                 self.status = Status::Loading;
                 Task::perform(api::update(id, content), Msg::Updated)
             }
@@ -157,10 +184,43 @@ impl App {
                 self.status = Status::Error(e);
                 Task::none()
             }
+            Msg::CursorMoved(p) => {
+                self.cursor = p;
+                if let Some(ew) = &mut self.editing {
+                    if let Some(offset) = ew.drag_offset {
+                        ew.pos = Point::new(p.x - offset.x, p.y - offset.y);
+                    }
+                }
+                Task::none()
+            }
+            Msg::StartDrag => {
+                if let Some(ew) = &mut self.editing {
+                    ew.drag_offset = Some(Vector::new(
+                        self.cursor.x - ew.pos.x,
+                        self.cursor.y - ew.pos.y,
+                    ));
+                }
+                Task::none()
+            }
+            Msg::EndDrag => {
+                if let Some(ew) = &mut self.editing {
+                    ew.drag_offset = None;
+                }
+                Task::none()
+            }
         }
     }
 
     pub fn view(&self) -> Element<'_, Msg> {
+        let main = self.view_main();
+
+        match &self.editing {
+            None => main,
+            Some(ew) => stack![main, self.view_edit_window(ew)].into(),
+        }
+    }
+
+    fn view_main(&self) -> Element<'_, Msg> {
         let header = row![
             text("Messages").size(28),
             space::horizontal(),
@@ -217,37 +277,56 @@ impl App {
     }
 
     fn view_row<'a>(&'a self, m: &'a Message) -> Element<'a, Msg> {
-        let is_editing = self.editing.as_ref().is_some_and(|d| d.id == m.id);
-        if is_editing {
-            let draft = self.editing.as_ref().expect("editing checked above");
+        row![
+            text(&m.content).width(Length::Fill),
+            button("Edit").on_press(Msg::StartEdit(m.id.clone())),
+            button("Delete")
+                .on_press(Msg::Delete(m.id.clone()))
+                .style(button::danger),
+        ]
+        .align_y(iced::Alignment::Center)
+        .spacing(10)
+        .padding(6)
+        .into()
+    }
+
+    fn view_edit_window<'a>(&'a self, ew: &'a EditWindow) -> Element<'a, Msg> {
+        let body = column![
+            text("Edit message").size(16),
+            text_input("Message content…", &ew.content)
+                .on_input(Msg::EditInputChanged)
+                .on_submit(Msg::SaveEdit)
+                .padding(8)
+                .style(input_style),
             row![
-                text_input("Message content…", &draft.content)
-                    .on_input(Msg::EditInputChanged)
-                    .on_submit(Msg::SaveEdit)
-                    .padding(8)
-                    .style(input_style),
+                space::horizontal(),
+                button("Cancel").on_press(Msg::CancelEdit),
                 button("Save")
                     .on_press(Msg::SaveEdit)
                     .style(button::primary),
-                button("Cancel").on_press(Msg::CancelEdit),
             ]
-            .align_y(iced::Alignment::Center)
-            .spacing(10)
-            .padding(6)
+            .spacing(8),
+        ]
+        .spacing(12)
+        .padding(16);
+
+        let window = container(body).width(WINDOW_WIDTH).style(window_style);
+
+        // Wrap the whole window in `mouse_area`: inner widgets (buttons,
+        // text_input) capture clicks first, so dragging only starts when
+        // the press hits empty space in the window.
+        let draggable = mouse_area(window)
+            .on_press(Msg::StartDrag)
+            .on_release(Msg::EndDrag)
+            .interaction(mouse::Interaction::Grab);
+
+        // `stack` fills the viewport; padding the outer container shifts
+        // the inner window to (ew.pos.x, ew.pos.y).
+        container(draggable)
+            .padding(iced::Padding::default().top(ew.pos.y).left(ew.pos.x))
+            .width(Length::Fill)
+            .height(Length::Fill)
             .into()
-        } else {
-            row![
-                text(&m.content).width(Length::Fill),
-                button("Edit").on_press(Msg::StartEdit(m.id.clone())),
-                button("Delete")
-                    .on_press(Msg::Delete(m.id.clone()))
-                    .style(button::danger),
-            ]
-            .align_y(iced::Alignment::Center)
-            .spacing(10)
-            .padding(6)
-            .into()
-        }
     }
 }
 
@@ -263,5 +342,17 @@ fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
             ..base.border
         },
         ..base
+    }
+}
+
+fn window_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgb8(0x3a, 0x3a, 0x3c))),
+        border: Border {
+            color: Color::from_rgb8(0x55, 0x55, 0x58),
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
     }
 }
