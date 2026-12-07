@@ -4,3 +4,9 @@
 Cargo.lock.bak
 .env
 
+# Local SQLite files.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+

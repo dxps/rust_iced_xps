@@ -3,8 +3,9 @@
 A fullstack-Rust proof of concept running entirely in a browser tab:
 
 - **Backend** (`backend/`): HTTP service built on [Axum](https://docs.rs/axum)
-  0.8, exposing a small REST API over an in-memory list of messages and
-  (optionally) serving the built UI assets.
+  0.8. Exposes a small REST API over a SQLite-backed `messages` table
+  (migrations via [sqlx](https://docs.rs/sqlx)) and optionally serves
+  the built UI assets.
 - **Frontend** (`frontend/`): [iced](https://iced.rs) 0.14 compiled to
   `wasm32-unknown-unknown` and served by [trunk](https://trunkrs.dev).
   Runs on a WebGL canvas; HTTP calls use `reqwest`'s browser-fetch backend.
@@ -19,6 +20,7 @@ poc/
 ├── Cargo.toml          # cargo workspace
 ├── backend/            # Axum service, listens on 127.0.0.1:3001
 │   ├── .env.example    # copy to .env for local config
+│   ├── migrations/     # sqlx migrations (SQLite)
 │   └── src/main.rs
 ├── frontend/           # iced 0.14 wasm app
 │   ├── index.html      # trunk entry
@@ -44,17 +46,18 @@ Rust MSRV 1.88 (per iced 0.14).
 
 ## Backend configuration
 
-The backend reads its two settings from CLI flags, environment variables
+The backend reads its settings from CLI flags, environment variables
 or a `.env` file (CLI > env > `.env` > defaults). Copy the template:
 
 ```bash
 cp backend/.env.example backend/.env
 ```
 
-| CLI flag     | Env var        | Default           | Meaning                                        |
-|--------------|----------------|-------------------|------------------------------------------------|
-| `--addr`     | `BACKEND_ADDR` | `127.0.0.1:3001`  | Address and port to listen on.                 |
-| `--ui-dir`   | `UI_DIR`       | `frontend/dist`   | Path to built UI assets; served at `/` when it exists (with SPA fallback to `index.html`). Missing folder → API only, warning in logs. |
+| CLI flag         | Env var         | Default                         | Meaning                                        |
+|------------------|-----------------|---------------------------------|------------------------------------------------|
+| `--addr`         | `BACKEND_ADDR`  | `127.0.0.1:3001`                | Address and port to listen on.                 |
+| `--ui-dir`       | `UI_DIR`        | `frontend/dist`                 | Path to built UI assets; served at `/` when it exists (with SPA fallback to `index.html`). Missing folder → API only, warning in logs. |
+| `--database-url` | `DATABASE_URL`  | `sqlite://messages.db?mode=rwc` | SQLite connection URL. `?mode=rwc` creates the file on first run. Use `sqlite://:memory:` for throwaway runs. |
 
 `backend --help` prints the same list.
 
@@ -67,10 +70,14 @@ cp backend/.env.example backend/.env
 | POST   | `/messages`       | `{"content":"…"}`   | `Message` (201)          |
 | DELETE | `/messages/{id}`  | —                   | 204 / 404                |
 
-`Message = { id: UUID, content: String }`. CORS is wide open (any origin,
-any method, any header) so a wasm page served from a different port (e.g.
-trunk's `:8090` during dev) can still hit the API. Fine for a PoC — don't
-ship it.
+`Message = { id: UUID string, content: String, created_at: unix seconds }`.
+Rows are listed oldest-first. CORS is wide open (any origin, any method,
+any header) so a wasm page served from a different port (e.g. trunk's
+`:8090` during dev) can still hit the API. Fine for a PoC — don't ship it.
+
+Migrations in [`backend/migrations/`](backend/migrations) are run at
+startup with `sqlx::migrate!`. The default DB file (`messages.db`) is
+gitignored; delete it to start fresh.
 
 ## Running
 
@@ -111,4 +118,5 @@ and the API under `/health` + `/messages`.
 - Release wasm: ~3.9 MB on disk, ~1.6 MB gzipped — see
   [`Cargo.toml`](Cargo.toml) release profile. Build it with
   `trunk build --release` from `frontend/`.
-- The backend stores state only in memory; restarting it resets everything.
+- Messages are persisted in SQLite at `DATABASE_URL`; on first startup
+  the `messages` table is created and a couple of seed rows inserted.
